@@ -1,10 +1,1 @@
-{
-  "name": "ayub-media-downloader-api",
-  "version": "1.0.0",
-  "description": "Multi-source video downloader API proxy",
-  "main": "api/index.js",
-  "dependencies": {
-    "express": "^4.19.2",
-    "axios": "^1.7.2"
-  }
-}
+{"description":"TikTok, Instagram and Facebook video downloader — Developed by Ramzan Ahsan","name":"ramzan-video-downloader","private":true,"type":"module","version":"1.0.0"}
