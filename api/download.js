@@ -1,13 +1,49 @@
-// Video Downloader API — TikTok, Instagram, Facebook, Twitter/X, Pinterest, SoundCloud
-// Developed by Ramzan Ahsan
+// ============================================================
+//  AYUB MULTI DOWNLOADER API
+//  TikTok · Instagram · Facebook · Twitter/X · Pinterest · SoundCloud
+//  Developed by Ayub Khan — AYUB TECH
+//
+//  Ek hi endpoint:  GET /api/download?url=<video link>
+//  Jawab hamesha saaf JSON mein aata hai, CORS open hai taake
+//  koi bhi bot / website / app isay seedha istemal kar sake.
+// ============================================================
 
-const DEVELOPER = "Developed by Ramzan Ahsan";
-const JOIN_GROUP = "https://chat.whatsapp.com/BHX5wzdNBIs78i2HBPyJdh";
+// Branding — Vercel par env vars set karke badal sakte ho,
+// code chhune ki zaroorat nahi.
+const BRAND = {
+  developer: process.env.DEVELOPER_NAME || "Developed by Ayub Khan",
+  join_link: process.env.JOIN_LINK || "https://t.me/ayubkhan798999",
+};
 
-const UA =
+const SUPPORTED = ["TikTok", "Instagram", "Facebook", "Twitter/X", "Pinterest", "SoundCloud"];
+
+// Hostname se platform pehchano. Sirf asal domain match hota hai,
+// is liye "tiktok.com.evil-site.com" jaisi nakli link pass nahi hogi.
+const PLATFORM_HOSTS = [
+  ["tiktok", ["tiktok.com"]],
+  ["instagram", ["instagram.com"]],
+  ["facebook", ["facebook.com", "fb.watch", "fb.com"]],
+  ["twitter", ["twitter.com", "x.com"]],
+  ["pinterest", ["pinterest.com", "pin.it"]],
+  ["soundcloud", ["soundcloud.com"]],
+];
+
+function platformOf(hostname) {
+  const host = hostname.toLowerCase().replace(/^www\.|^m\.|^vm\.|^vt\./, "");
+  for (const [platform, domains] of PLATFORM_HOSTS) {
+    if (domains.some((d) => host === d || host.endsWith("." + d))) return platform;
+  }
+  // Pinterest ke mulki domain (pinterest.co.uk waghera)
+  if (/^pinterest\.[a-z.]+$/.test(host)) return "pinterest";
+  return null;
+}
+
+// ---- chhoti madadgaar cheezein ------------------------------
+
+const BROWSER_UA =
   "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36";
 
-function setCors(res) {
+function applyCors(res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "*");
@@ -15,101 +51,98 @@ function setCors(res) {
   res.setHeader("Vary", "Origin");
 }
 
-function send(res, status, data) {
-  res.statusCode = status;
+function reply(res, statusCode, payload) {
+  applyCors(res);
+  res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  setCors(res);
   res.setHeader("Cache-Control", "no-store");
-  res.end(JSON.stringify({ developer: DEVELOPER, join_group: JOIN_GROUP, ...data }, null, 2));
+  res.end(JSON.stringify({ ...BRAND, ...payload }, null, 2));
 }
 
-function detectPlatform(url) {
-  if (/tiktok\.com/i.test(url)) return "tiktok";
-  if (/instagram\.com/i.test(url)) return "instagram";
-  if (/facebook\.com|fb\.watch/i.test(url)) return "facebook";
-  if (/(twitter|x)\.com/i.test(url)) return "twitter";
-  if (/pinterest\.|pin\.it/i.test(url)) return "pinterest";
-  if (/soundcloud\.com/i.test(url)) return "soundcloud";
-  return null;
-}
-
-function cleanQuality(q) {
-  return String(q || "Standard").replace(/^[^\w]+/, "").trim() || "Standard";
-}
-
-async function fetchJson(url, options = {}, timeoutMs = 20000) {
+// Timeout ke saath JSON fetch — provider hang ho to hum bhi hang nahi hote.
+async function getJson(url, options = {}, timeoutMs = 20000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const r = await fetch(url, { ...options, signal: controller.signal, redirect: "follow" });
-    const text = await r.text();
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      redirect: "follow",
+    });
+    const text = await response.text();
     try {
-      return { ok: r.ok, status: r.status, data: JSON.parse(text) };
+      return JSON.parse(text);
     } catch {
-      return { ok: false, status: r.status, data: null };
+      return null; // JSON nahi aaya to provider fail samjho
     }
   } finally {
     clearTimeout(timer);
   }
 }
 
-// TikTok: tikwm gives a direct video link (tested working).
-async function viaTikwm(inputUrl) {
-  const { data } = await fetchJson(
-    `https://www.tikwm.com/api/?url=${encodeURIComponent(inputUrl)}`,
-    {
-      headers: {
-        "User-Agent": UA,
-        Accept: "application/json, text/plain, */*",
-        Referer: "https://www.tikwm.com/",
-        Origin: "https://www.tikwm.com",
-      },
-    }
-  );
-  if (!data || data.code !== 0 || !data.data || !data.data.play) return null;
-  const d = data.data;
-  const formats = [
-    { quality: "Standard", type: "video", extension: "mp4", download_url: d.play },
-  ];
-  if (d.hdplay) {
-    formats.unshift({ quality: "HD", type: "video", extension: "mp4", download_url: d.hdplay });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// ---- providers (free third-party services) -------------------
+// Har provider ya to result deta hai ya null; null par agla try hota hai.
+
+// TikTok ke liye pehla raasta: tikwm seedha video link deta hai.
+async function fromTikwm(videoUrl) {
+  const data = await getJson(`https://www.tikwm.com/api/?url=${encodeURIComponent(videoUrl)}`, {
+    headers: {
+      "User-Agent": BROWSER_UA,
+      Accept: "application/json, text/plain, */*",
+      Referer: "https://www.tikwm.com/",
+      Origin: "https://www.tikwm.com",
+    },
+  });
+  const item = data?.code === 0 ? data.data : null;
+  if (!item?.play) return null;
+
+  const formats = [];
+  if (item.hdplay) {
+    formats.push({ quality: "HD", type: "video", extension: "mp4", download_url: item.hdplay });
   }
-  if (d.music) {
-    formats.push({ quality: "Audio Only", type: "audio", extension: "mp3", download_url: d.music });
+  formats.push({ quality: "Standard", type: "video", extension: "mp4", download_url: item.play });
+  if (item.music) {
+    formats.push({ quality: "Audio Only", type: "audio", extension: "mp3", download_url: item.music });
   }
+
   return {
     source: "tikwm",
-    title: d.title || "TikTok Video",
-    thumbnail: d.cover || null,
-    author: d.author?.nickname || null,
-    duration: d.duration ?? null,
-    video: d.hdplay || d.play,
-    video_hd: d.hdplay || null,
-    music: d.music || null,
+    title: item.title || "TikTok Video",
+    thumbnail: item.cover || null,
+    author: item.author?.nickname || null,
+    duration: item.duration ?? null,
+    video: item.hdplay || item.play,
+    video_hd: item.hdplay || null,
+    music: item.music || null,
     formats,
   };
 }
 
-// Instagram / Facebook / TikTok fallback: savemedia fetch (tested working
-// for all three). Its formats download through its download endpoint.
-async function viaSavemedia(inputUrl) {
-  const { data } = await fetchJson("https://savemedia.site/api/fetch.php", {
+// Baqi sab platforms (aur TikTok fallback) ke liye: savemedia.
+// Is ke formats usi ke download endpoint se download hote hain.
+async function fromSavemedia(videoUrl) {
+  const data = await getJson("https://savemedia.site/api/fetch.php", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": UA },
-    body: JSON.stringify({ url: inputUrl }),
+    headers: { "Content-Type": "application/json", "User-Agent": BROWSER_UA },
+    body: JSON.stringify({ url: videoUrl }),
   });
-  if (!data || !Array.isArray(data.formats) || data.formats.length === 0) return null;
+  if (!Array.isArray(data?.formats) || data.formats.length === 0) return null;
 
   const formats = data.formats.map((f) => {
-    const ext = f.ext || "mp4";
+    const extension = f.ext || "mp4";
     const formatId = f.format_id || "best";
+    const quality = String(f.quality || "Standard").replace(/^[^\w]+/, "").trim() || "Standard";
     return {
-      quality: cleanQuality(f.quality),
+      quality,
       type: f.type || "video",
-      extension: ext,
+      extension,
       download_url:
-        `https://savemedia.site/api/download.php?url=${encodeURIComponent(inputUrl)}` +
-        `&format=${encodeURIComponent(formatId)}&ext=${encodeURIComponent(ext)}`,
+        "https://savemedia.site/api/download.php" +
+        `?url=${encodeURIComponent(videoUrl)}` +
+        `&format=${encodeURIComponent(formatId)}` +
+        `&ext=${encodeURIComponent(extension)}`,
     };
   });
 
@@ -124,69 +157,94 @@ async function viaSavemedia(inputUrl) {
   };
 }
 
+// Platform ke hisaab se providers ki tarteeb.
+async function resolveVideo(platform, videoUrl) {
+  const attempts =
+    platform === "tiktok"
+      ? [fromTikwm, fromSavemedia, fromTikwm] // tikwm free limit 1 req/sec hai, aakhir mein ek retry
+      : [fromSavemedia];
+
+  for (let i = 0; i < attempts.length; i++) {
+    if (i === attempts.length - 1 && attempts.length > 1) await sleep(1200);
+    const result = await attempts[i](videoUrl).catch(() => null);
+    if (result) return result;
+  }
+  return null;
+}
+
+// ---- asal handler ---------------------------------------------
+
 export default async function handler(req, res) {
+  // Browser preflight
   if (req.method === "OPTIONS") {
-    setCors(res);
+    applyCors(res);
     res.statusCode = 204;
     return res.end();
   }
 
-  const inputUrl = req.query?.url || new URL(req.url, "http://localhost").searchParams.get("url");
+  const rawUrl =
+    req.query?.url || new URL(req.url, "http://localhost").searchParams.get("url");
 
-  if (!inputUrl) {
-    return send(res, 400, {
+  if (!rawUrl) {
+    return reply(res, 400, {
       status: "error",
-      message: "Missing url parameter",
+      message: "Missing url parameter. Video ka link ?url= ke saath bhejo.",
       example: "/api/download?url=https://www.tiktok.com/@username/video/1234567890",
-      supported: ["TikTok", "Instagram", "Facebook", "Twitter/X", "Pinterest", "SoundCloud"],
+      supported: SUPPORTED,
     });
   }
 
-  const platform = detectPlatform(inputUrl);
-  if (!platform) {
-    return send(res, 400, {
+  // Sirf asal http/https link qabool hai.
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl).trim());
+  } catch {
+    return reply(res, 400, {
       status: "error",
-      message: "Unsupported URL. Supported platforms: TikTok, Instagram, Facebook, Twitter/X, Pinterest, SoundCloud",
-      supported: ["TikTok", "Instagram", "Facebook", "Twitter/X", "Pinterest", "SoundCloud"],
+      message: "Ye sahi link nahi lagta. Poora video link bhejo, masalan https://www.tiktok.com/@user/video/123",
+      supported: SUPPORTED,
+    });
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return reply(res, 400, {
+      status: "error",
+      message: "Sirf http/https links chalte hain.",
+      supported: SUPPORTED,
+    });
+  }
+
+  const platform = platformOf(parsed.hostname);
+  if (!platform) {
+    return reply(res, 400, {
+      status: "error",
+      message: `Ye platform supported nahi hai. Supported: ${SUPPORTED.join(", ")}`,
+      supported: SUPPORTED,
     });
   }
 
   try {
-    let result = null;
-    if (platform === "tiktok") {
-      result = await viaTikwm(inputUrl).catch(() => null);
-    }
+    const result = await resolveVideo(platform, parsed.href);
     if (!result) {
-      result = await viaSavemedia(inputUrl).catch(() => null);
-    }
-    if (!result && platform === "tiktok") {
-      // tikwm free limit is 1 request/second; one short retry helps.
-      await new Promise((r) => setTimeout(r, 1200));
-      result = await viaTikwm(inputUrl).catch(() => null);
-    }
-
-    if (!result) {
-      return send(res, 200, {
+      return reply(res, 200, {
         status: "error",
         platform,
         message:
-          "Could not fetch this video. The link may be private, removed, or the source is temporarily unavailable.",
-        original_url: inputUrl,
+          "Video nahi mil saka. Link private ho sakta hai, delete ho chuka ho, ya service abhi busy hai — thodi dair baad phir try karo.",
+        original_url: parsed.href,
       });
     }
-
-    return send(res, 200, {
+    return reply(res, 200, {
       status: "success",
       platform,
-      original_url: inputUrl,
+      original_url: parsed.href,
       ...result,
     });
-  } catch (err) {
-    return send(res, 200, {
+  } catch {
+    return reply(res, 200, {
       status: "error",
       platform,
-      message: "Something went wrong while fetching this video. Please try again.",
-      original_url: inputUrl,
+      message: "Kuch masla ho gaya video late hue. Dobara try karo.",
+      original_url: parsed.href,
     });
   }
 }
